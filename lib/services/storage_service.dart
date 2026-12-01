@@ -32,10 +32,16 @@ class StorageService {
   static const String _collectionName = 'water_samples';
 
   // ============================================================
-  // LOCAL CACHE & CONNECTIVITY STATE
+  // LOCAL CACHE, PENDING QUEUE & CONNECTIVITY STATE
   // ============================================================
 
   final List<WaterSample> _samples = [];
+  final Map<String, WaterSample> _pendingQueue = {};
+
+  final StreamController<List<WaterSample>> _samplesController =
+      StreamController<List<WaterSample>>.broadcast();
+  StreamSubscription<QuerySnapshot<Map<String, dynamic>>>? _firestoreSub;
+  bool _isFirestoreStreamInitialized = false;
 
   /// Get all samples currently loaded in local memory.
   List<WaterSample> get allSamples => List.unmodifiable(_samples);
@@ -71,6 +77,44 @@ class StorageService {
     }
   }
 
+  /// Merge remote/cached Firestore samples with any locally queued pending samples
+  /// so unsynced offline data is never wiped out by incoming snapshots.
+  void _mergeAndEmitSamples(List<WaterSample> incomingSamples) {
+    final Map<String, WaterSample> mergedById = {};
+
+    for (final sample in incomingSamples) {
+      if (_pendingQueue.containsKey(sample.id) && !sample.isPendingSync) {
+        // Server confirmed this sample — remove from pending queue.
+        _pendingQueue.remove(sample.id);
+      }
+      mergedById[sample.id] = sample;
+    }
+
+    // Preserve all still-pending local samples on top of remote data.
+    for (final entry in _pendingQueue.entries) {
+      mergedById[entry.key] = entry.value;
+    }
+
+    final mergedList = mergedById.values.toList()
+      ..sort((a, b) => b.timestamp.compareTo(a.timestamp));
+
+    _samples
+      ..clear()
+      ..addAll(mergedList);
+
+    _updateOfflineState();
+    if (!_samplesController.isClosed) {
+      _samplesController.add(List<WaterSample>.unmodifiable(_samples));
+    }
+  }
+
+  void _emitCurrentSamples() {
+    _updateOfflineState();
+    if (!_samplesController.isClosed) {
+      _samplesController.add(List<WaterSample>.unmodifiable(_samples));
+    }
+  }
+
   void _startConnectivityMonitoring() {
     checkInternetConnection();
     // Monitor connection every 2 seconds for real-time automatic detection & auto-reconnect
@@ -102,16 +146,24 @@ class StorageService {
     _isInternetConnected = connected;
     _updateOfflineState();
 
-    // Auto-reconnect triggered: transition from offline to online!
-    if (connected && wasOffline) {
-      debugPrint('[StorageService] Internet restored! Auto-reconnecting and syncing...');
+    // Auto-reconnect triggered: transition from offline to online,
+    // or online with unsynced samples still waiting in the queue.
+    if (connected && (wasOffline || _pendingQueue.isNotEmpty)) {
+      debugPrint(
+        '[StorageService] Internet available (wasOffline=$wasOffline, pending=${_pendingQueue.length}). Syncing...',
+      );
       _onAutoReconnect();
     }
 
     return connected;
   }
 
-  /// Automatically called as soon as internet connection is restored.
+  /// Manually or automatically synchronize all pending offline samples to Firestore.
+  Future<void> syncPendingSamples() async {
+    await _onAutoReconnect();
+  }
+
+  /// Automatically called as soon as internet connection is restored or pending samples exist.
   Future<void> _onAutoReconnect() async {
     if (_isSyncingPending) return;
     _isSyncingPending = true;
@@ -121,7 +173,7 @@ class StorageService {
         await _firestore.enableNetwork();
       } catch (_) {}
 
-      // Ensure user is signed in
+      // Ensure user is signed in before writing to Firestore
       var user = FirebaseAuth.instance.currentUser;
       if (user == null) {
         try {
@@ -129,29 +181,50 @@ class StorageService {
           user = cred.user;
         } catch (e) {
           debugPrint('[StorageService] Anonymous sign-in on auto-reconnect failed: $e');
+          return;
         }
       }
 
       // Automatically synchronize all pending offline samples to Firestore
-      final pendingList = _samples.where((s) => s.isPendingSync).toList();
+      final pendingList = _pendingQueue.values.toList();
       for (final pending in pendingList) {
         try {
+          // Ensure operatorId/userId matches the authenticated Firebase UID
+          final effectiveUid = user?.uid;
+          final sampleToSync = (effectiveUid != null &&
+                  (pending.operatorId == null ||
+                      pending.operatorId == 'offline_volunteer'))
+              ? pending.copyWith(operatorId: effectiveUid)
+              : pending;
+
           await _firestore
               .collection(_collectionName)
-              .doc(pending.id)
-              .set(pending.toMap())
-              .timeout(const Duration(seconds: 8));
+              .doc(sampleToSync.id)
+              .set(sampleToSync.toMap())
+              .timeout(const Duration(seconds: 10));
 
-          final idx = _samples.indexWhere((s) => s.id == pending.id);
+          _pendingQueue.remove(sampleToSync.id);
+          final idx = _samples.indexWhere((s) => s.id == sampleToSync.id);
           if (idx != -1) {
-            _samples[idx] = pending.copyWith(isPendingSync: false);
+            _samples[idx] = sampleToSync.copyWith(isPendingSync: false);
+          }
+          _emitCurrentSamples();
+        } on FirebaseException catch (e) {
+          debugPrint('[StorageService] Auto-sync Firebase error for ${pending.id} (${e.code}): ${e.message}');
+          if (e.code == 'permission-denied') {
+            _pendingQueue.remove(pending.id);
+            _samples.removeWhere((s) => s.id == pending.id);
+            lastSyncError.value =
+                'Izin ditolak: Gagal menyinkronkan sampel ${pending.locationName}.';
+            _emitCurrentSamples();
           }
         } catch (e) {
           debugPrint('[StorageService] Auto-sync error for ${pending.id}: $e');
         }
       }
 
-      // Pull fresh data from Firestore
+      // Ensure real-time listener is active and pull fresh data from Firestore
+      _ensureFirestoreStream();
       await loadSamplesFromFirestore();
     } catch (e) {
       debugPrint('[StorageService] Error during auto-reconnect: $e');
@@ -164,7 +237,7 @@ class StorageService {
   // ============================================================
   // FIRESTORE - SAVE
   // ============================================================
- 
+
   /// Save a water sample to Firestore.
   ///
   /// Does not await the server on the main path so that offline mode does not hang.
@@ -177,42 +250,52 @@ class StorageService {
       operatorId: operatorUid,
     );
 
-    // Update local cache immediately so the measurement screen does not hang.
-    _samples.removeWhere(
-      (existing) => existing.id == sample.id,
-    );
+    // Queue locally and update memory + UI stream immediately so offline mode never hangs.
+    _pendingQueue[sample.id] = pendingSample;
+    _samples.removeWhere((existing) => existing.id == sample.id);
     _samples.insert(0, pendingSample);
-    _updateOfflineState();
+    _emitCurrentSamples();
 
-    // If currently offline, keep in local cache and auto-reconnect will sync it later.
-    if (isOffline) {
+    // If internet is unreachable or user is not signed in yet, keep in pending queue
+    // and let _onAutoReconnect() push it once online & authenticated.
+    if (!_isInternetConnected || user == null) {
       debugPrint('[StorageService] Saved sample ${sample.id} locally in offline queue.');
+      // Also write to Firestore local persistence when authenticated so it survives app restarts.
+      if (user != null) {
+        _writeToFirestoreInBackground(pendingSample);
+      }
       return;
     }
 
-    // Start the write without awaiting it on the main path.
+    // Online & authenticated: write to Firestore without blocking the UI.
+    _writeToFirestoreInBackground(pendingSample);
+  }
+
+  void _writeToFirestoreInBackground(WaterSample pendingSample) {
     _firestore
         .collection(_collectionName)
-        .doc(sample.id)
+        .doc(pendingSample.id)
         .set(pendingSample.toMap())
         .then((_) {
-      // Mark sample as synchronized once server acknowledges write
-      final idx = _samples.indexWhere((s) => s.id == sample.id);
+      _pendingQueue.remove(pendingSample.id);
+      final idx = _samples.indexWhere((s) => s.id == pendingSample.id);
       if (idx != -1) {
         _samples[idx] = pendingSample.copyWith(isPendingSync: false);
-        _updateOfflineState();
       }
+      _emitCurrentSamples();
     }).catchError((error) {
-      debugPrint('[StorageService] Background sync error for ${sample.id}: $error');
+      debugPrint('[StorageService] Background sync error for ${pendingSample.id}: $error');
       final isPermission = error is FirebaseException && error.code == 'permission-denied';
       if (isPermission) {
-        _samples.removeWhere((existing) => existing.id == sample.id);
-        lastSyncError.value = 'Izin ditolak: Gagal menyinkronkan sampel ${sample.locationName}.';
+        _pendingQueue.remove(pendingSample.id);
+        _samples.removeWhere((existing) => existing.id == pendingSample.id);
+        lastSyncError.value =
+            'Izin ditolak: Gagal menyinkronkan sampel ${pendingSample.locationName}.';
       } else {
-        // Network or offline error: keep in local cache for auto-reconnect
+        // Network or offline error: keep in pending queue for auto-reconnect
         _isInternetConnected = false;
       }
-      _updateOfflineState();
+      _emitCurrentSamples();
     });
   }
 
@@ -220,12 +303,11 @@ class StorageService {
   // FIRESTORE - STREAM (REAL-TIME)
   // ============================================================
 
-  /// Real-time stream of all water samples from Firestore, ordered newest first.
-  ///
-  /// Synchronizes the internal [_samples] cache on each emission.
-  Stream<List<WaterSample>> get samplesStream async* {
-    var user = FirebaseAuth.instance.currentUser;
+  Future<void> _ensureFirestoreStream() async {
+    if (_isFirestoreStreamInitialized) return;
+    _isFirestoreStreamInitialized = true;
 
+    var user = FirebaseAuth.instance.currentUser;
     if (user == null) {
       try {
         final cred = await FirebaseAuth.instance.signInAnonymously();
@@ -237,40 +319,47 @@ class StorageService {
       }
     }
 
-    yield* _firestore
+    _firestoreSub?.cancel();
+    _firestoreSub = _firestore
         .collection(_collectionName)
         .orderBy('timestamp', descending: true)
         .snapshots(includeMetadataChanges: true)
-        .map<List<WaterSample>>((snapshot) {
-          _isFromCache = snapshot.metadata.isFromCache;
-          _updateOfflineState();
+        .listen(
+      (snapshot) {
+        _isFromCache = snapshot.metadata.isFromCache;
 
-          if (snapshot.metadata.isFromCache && snapshot.docs.isEmpty && _samples.isNotEmpty) {
-            // Keep local cache if offline and cache has no docs yet
-            return List<WaterSample>.unmodifiable(_samples);
-          }
+        if (snapshot.metadata.isFromCache &&
+            snapshot.docs.isEmpty &&
+            _samples.isNotEmpty) {
+          _emitCurrentSamples();
+          return;
+        }
 
-          final samples = snapshot.docs.map((doc) {
-            return WaterSample.fromMap(
-              doc.id,
-              doc.data(),
-              isPendingSync: doc.metadata.hasPendingWrites,
-            );
-          }).toList();
+        final samples = snapshot.docs.map((doc) {
+          return WaterSample.fromMap(
+            doc.id,
+            doc.data(),
+            isPendingSync: doc.metadata.hasPendingWrites,
+          );
+        }).toList();
 
-          // Update local cache
-          _samples
-            ..clear()
-            ..addAll(samples);
+        _mergeAndEmitSamples(samples);
+      },
+      onError: (e) {
+        debugPrint('Firestore stream error: $e');
+        _isInternetConnected = false;
+        _isFirestoreStreamInitialized = false;
+        _emitCurrentSamples();
+      },
+    );
+  }
 
-          return List<WaterSample>.unmodifiable(_samples);
-        })
-        .handleError((e) {
-          debugPrint('Firestore stream error: $e');
-          _isInternetConnected = false;
-          _updateOfflineState();
-          return List<WaterSample>.unmodifiable(_samples);
-        });
+  /// Real-time stream of all water samples (Firestore + local pending offline queue),
+  /// ordered newest first.
+  Stream<List<WaterSample>> get samplesStream async* {
+    _ensureFirestoreStream();
+    yield List<WaterSample>.unmodifiable(_samples);
+    yield* _samplesController.stream;
   }
 
   // ============================================================
@@ -300,9 +389,9 @@ class StorageService {
           .get();
 
       _isFromCache = snapshot.metadata.isFromCache;
-      _updateOfflineState();
 
       if (snapshot.metadata.isFromCache && snapshot.docs.isEmpty) {
+        _emitCurrentSamples();
         return List.unmodifiable(_samples);
       }
 
@@ -314,16 +403,13 @@ class StorageService {
         );
       }).toList();
 
-      // Replace local cache with Firestore data.
-      _samples
-        ..clear()
-        ..addAll(samples);
+      _mergeAndEmitSamples(samples);
 
       return List.unmodifiable(_samples);
     } catch (e) {
       debugPrint('Firestore get error: $e');
       _isInternetConnected = false;
-      _updateOfflineState();
+      _emitCurrentSamples();
       return List.unmodifiable(_samples);
     }
   }
@@ -372,9 +458,11 @@ class StorageService {
           .delete()
           .timeout(const Duration(seconds: 10));
 
+      _pendingQueue.remove(id);
       _samples.removeWhere(
         (sample) => sample.id == id,
       );
+      _emitCurrentSamples();
     } on FirebaseException catch (e) {
       debugPrint('Firestore deleteSample error (${e.code}): ${e.message}');
       rethrow;
@@ -402,7 +490,9 @@ class StorageService {
 
       final docs = snapshot.docs;
       if (docs.isEmpty) {
+        _pendingQueue.removeWhere((_, s) => s.operatorId == uid);
         _samples.removeWhere((s) => s.operatorId == uid);
+        _emitCurrentSamples();
         return 0;
       }
 
@@ -416,7 +506,9 @@ class StorageService {
         await batch.commit().timeout(const Duration(seconds: 15));
       }
 
+      _pendingQueue.removeWhere((_, s) => s.operatorId == uid);
       _samples.removeWhere((s) => s.operatorId == uid);
+      _emitCurrentSamples();
       return docs.length;
     } on FirebaseException catch (e) {
       debugPrint('Firestore deleteAllMySamples error (${e.code}): ${e.message}');

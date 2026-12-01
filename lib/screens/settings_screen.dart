@@ -6,6 +6,7 @@ import '../services/potentiostat_service.dart';
 import '../services/auth_service.dart';
 import '../services/map_cache_service.dart';
 import '../services/storage_service.dart';
+import '../widgets/connection_badge.dart';
 
 class SettingsScreen extends StatefulWidget {
   final bool isHighContrast;
@@ -155,82 +156,85 @@ class _SettingsScreenState extends State<SettingsScreen> {
           const SizedBox(height: 18),
 
           // Konektivitas Hardware Section
-          _sectionTitle('HARDWARE & TELEMETRI'),
-          Card(
-            elevation: 0,
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(14),
-              side: BorderSide(color: isDark ? Colors.white12 : Colors.black12),
-            ),
-            child: Column(
-              children: [
-                ListTile(
-                  leading: const Icon(Icons.cable, color: Color(0xFF0284C7)),
-                  title: const Text('Status Koneksi'),
-                  subtitle: Text(_potentiostatService.deviceStatus.connectionState.label),
-                  trailing: OutlinedButton(
-                    onPressed: () {
-                      _potentiostatService.setDeviceConnection(HardwareConnectionState.simulator);
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        const SnackBar(content: Text('Mode beralih ke Simulator.')),
-                      );
-                    },
-                    child: const Text('Ubah'),
-                  ),
+          _sectionTitle('HARDWARE & TELEMETRI (WI-FI HOTSPOT ESP32)'),
+          StreamBuilder<DeviceStatus>(
+            stream: _potentiostatService.deviceStatusStream,
+            initialData: _potentiostatService.deviceStatus,
+            builder: (context, snapshot) {
+              final devStatus = snapshot.data ?? const DeviceStatus();
+              return Card(
+                elevation: 0,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(14),
+                  side: BorderSide(color: isDark ? Colors.white12 : Colors.black12),
                 ),
-                const Divider(height: 1),
-                ListTile(
-                  leading: const Icon(Icons.memory, color: Color(0xFF10B981)),
-                  title: const Text('Firmware & Board'),
-                  subtitle: Text(
-                    _potentiostatService.deviceStatus.deviceName == '-' &&
-                            _potentiostatService.deviceStatus.firmwareVersion == '-'
-                        ? 'Tidak tersedia'
-                        : '${_potentiostatService.deviceStatus.deviceName} (${_potentiostatService.deviceStatus.firmwareVersion})',
-                  ),
+                child: Column(
+                  children: [
+                    ListTile(
+                      leading: const Icon(Icons.wifi_tethering_rounded, color: Color(0xFF0284C7)),
+                      title: const Text('Status Koneksi Wi-Fi ESP32'),
+                      subtitle: Text(devStatus.connectionState.label),
+                      trailing: OutlinedButton(
+                        onPressed: () =>
+                            ConnectionBadge.showConnectionModal(context),
+                        child: const Text('Hubungkan'),
+                      ),
+                    ),
+                    const Divider(height: 1),
+                    ListTile(
+                      leading: const Icon(Icons.memory, color: Color(0xFF10B981)),
+                      title: const Text('Firmware & Board'),
+                      subtitle: Text(
+                        devStatus.deviceName == '-' &&
+                                devStatus.firmwareVersion == '-'
+                            ? 'Tidak tersedia'
+                            : '${devStatus.deviceName} (${devStatus.firmwareVersion})',
+                      ),
+                    ),
+                    const Divider(height: 1),
+                    ListTile(
+                      leading: const Icon(Icons.router_rounded, color: Color(0xFF0284C7)),
+                      title: const Text('Alamat WebSocket / IP ESP32'),
+                      subtitle: Text(
+                        devStatus.serialPortOrMac == '-'
+                            ? 'Tidak tersedia'
+                            : devStatus.serialPortOrMac,
+                      ),
+                    ),
+                    const Divider(height: 1),
+                    ListTile(
+                      leading: const Icon(Icons.battery_std_rounded, color: Color(0xFF10B981)),
+                      title: const Text('Baterai Perangkat'),
+                      subtitle: Text(
+                        devStatus.batteryPercent != null
+                            ? '${devStatus.batteryPercent}%'
+                            : 'Tidak tersedia',
+                      ),
+                    ),
+                    const Divider(height: 1),
+                    ListTile(
+                      leading: const Icon(Icons.thermostat_rounded, color: Color(0xFFF59E0B)),
+                      title: const Text('Suhu Board'),
+                      subtitle: Text(
+                        devStatus.boardTemperatureC != null
+                            ? '${devStatus.boardTemperatureC!.toStringAsFixed(1)} °C'
+                            : 'Tidak tersedia',
+                      ),
+                    ),
+                    const Divider(height: 1),
+                    ListTile(
+                      leading: const Icon(Icons.sensors_rounded, color: Color(0xFF6366F1)),
+                      title: const Text('Keausan Elektroda'),
+                      subtitle: Text(
+                        devStatus.electrodeWearPercent != null
+                            ? '${devStatus.electrodeWearPercent!.toStringAsFixed(0)}%'
+                            : 'Tidak tersedia',
+                      ),
+                    ),
+                  ],
                 ),
-                const Divider(height: 1),
-                ListTile(
-                  leading: const Icon(Icons.usb_rounded, color: Color(0xFF0284C7)),
-                  title: const Text('Port / Alamat MAC'),
-                  subtitle: Text(
-                    _potentiostatService.deviceStatus.serialPortOrMac == '-'
-                        ? 'Tidak tersedia'
-                        : _potentiostatService.deviceStatus.serialPortOrMac,
-                  ),
-                ),
-                const Divider(height: 1),
-                ListTile(
-                  leading: const Icon(Icons.battery_std_rounded, color: Color(0xFF10B981)),
-                  title: const Text('Baterai Perangkat'),
-                  subtitle: Text(
-                    _potentiostatService.deviceStatus.batteryPercent != null
-                        ? '${_potentiostatService.deviceStatus.batteryPercent}%'
-                        : 'Tidak tersedia',
-                  ),
-                ),
-                const Divider(height: 1),
-                ListTile(
-                  leading: const Icon(Icons.thermostat_rounded, color: Color(0xFFF59E0B)),
-                  title: const Text('Suhu Board'),
-                  subtitle: Text(
-                    _potentiostatService.deviceStatus.boardTemperatureC != null
-                        ? '${_potentiostatService.deviceStatus.boardTemperatureC!.toStringAsFixed(1)} °C'
-                        : 'Tidak tersedia',
-                  ),
-                ),
-                const Divider(height: 1),
-                ListTile(
-                  leading: const Icon(Icons.sensors_rounded, color: Color(0xFF6366F1)),
-                  title: const Text('Keausan Elektroda'),
-                  subtitle: Text(
-                    _potentiostatService.deviceStatus.electrodeWearPercent != null
-                        ? '${_potentiostatService.deviceStatus.electrodeWearPercent!.toStringAsFixed(0)}%'
-                        : 'Tidak tersedia',
-                  ),
-                ),
-              ],
-            ),
+              );
+            },
           ),
           const SizedBox(height: 18),
 

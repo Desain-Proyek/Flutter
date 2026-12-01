@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../models/electrochemical_test.dart';
 import '../models/water_sample.dart';
 import '../models/mitigation_guide.dart';
 import '../services/storage_service.dart';
@@ -220,6 +221,11 @@ class AnalysisReportScreen extends StatelessWidget {
   }
 
   Widget _buildContaminantsTable(bool isDark) {
+    final copperReadings =
+        sample.readings.where((r) => r.analyte == TargetAnalyte.copper).toList();
+    final displayedReadings =
+        copperReadings.isNotEmpty ? copperReadings : sample.readings;
+
     return Card(
       elevation: 0,
       shape: RoundedRectangleBorder(
@@ -236,7 +242,7 @@ class AnalysisReportScreen extends StatelessWidget {
               style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
             ),
             const SizedBox(height: 12),
-            ...sample.readings.map((reading) {
+            ...displayedReadings.map((reading) {
               final ratio = reading.measuredValue / (reading.thresholdLimit > 0 ? reading.thresholdLimit : 0.01);
               final isExceeded = reading.isExceeded;
 

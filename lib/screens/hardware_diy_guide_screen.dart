@@ -133,6 +133,13 @@ class HardwareDIYGuideScreen extends StatelessWidget {
                     'Mengalirkan arus balik dari larutan untuk menjaga kestabilan sel elektrokimia (Platinum / Kawat Stainless).',
                     const Color(0xFF10B981),
                   ),
+                  const Divider(height: 16),
+                  _pinoutRow(
+                    'D17 (GPIO17)',
+                    'LED Indikator Kualitas Air',
+                    'LED menyala (HIGH / LED,1) jika air bersih, dan mati (LOW / LED,0) jika air kotor/tercemar. Pasang resistor seri 220Ω–330Ω ke GND.',
+                    const Color(0xFFF59E0B),
+                  ),
                 ],
               ),
             ),

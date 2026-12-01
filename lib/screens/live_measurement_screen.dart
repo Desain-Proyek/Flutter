@@ -14,7 +14,6 @@ import '../services/map_cache_service.dart';
 import '../widgets/high_contrast_scope.dart';
 import '../widgets/live_voltammogram_chart.dart';
 import '../widgets/connection_badge.dart';
-import '../widgets/field_parameter_card.dart';
 import '../widgets/offline_indicator_badge.dart';
 import 'analysis_report_screen.dart';
 
@@ -53,16 +52,18 @@ class _LiveMeasurementScreenState extends State<LiveMeasurementScreen> {
 
   StreamSubscription? _stateSub;
   StreamSubscription? _liveDataSub;
+  StreamSubscription? _serialMsgSub;
   final List<VoltammogramPoint> _livePoints = [];
   List<DetectedPeak> _detectedPeaks = [];
 
   ScanExecutionState _currentState = ScanExecutionState.idle;
   double _scanProgress = 0.0;
+  bool? _lastLedIsClean;
 
   @override
   void initState() {
     super.initState();
-    _parameters = widget.initialParameters ?? ScanParameters.presetFor(TargetAnalyte.lead);
+    _parameters = widget.initialParameters ?? ScanParameters.presetFor(TargetAnalyte.custom);
 
     _currentState = _potentiostatService.executionState;
     _livePoints.addAll(_potentiostatService.currentScanPoints);
@@ -99,6 +100,14 @@ class _LiveMeasurementScreenState extends State<LiveMeasurementScreen> {
       }
     });
 
+    _serialMsgSub = _potentiostatService.serialMessageStream.listen((msg) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(msg)),
+        );
+      }
+    });
+
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (widget.autoStart) {
         _handleStartScan();
@@ -111,6 +120,7 @@ class _LiveMeasurementScreenState extends State<LiveMeasurementScreen> {
   void dispose() {
     _stateSub?.cancel();
     _liveDataSub?.cancel();
+    _serialMsgSub?.cancel();
     _locationController.dispose();
     super.dispose();
   }
@@ -153,6 +163,7 @@ class _LiveMeasurementScreenState extends State<LiveMeasurementScreen> {
       _livePoints.clear();
       _detectedPeaks.clear();
       _scanProgress = 0.0;
+      _lastLedIsClean = null;
     });
 
     _potentiostatService.startScan(
@@ -207,12 +218,18 @@ class _LiveMeasurementScreenState extends State<LiveMeasurementScreen> {
       operatorEmail: _authService.operatorEmail,
     );
 
+    final isClean = sample.safetyStatus == WaterSafetyStatus.safe;
+    _potentiostatService.setWaterQualityLed(isClean: isClean);
+    if (mounted) {
+      setState(() => _lastLedIsClean = isClean);
+    }
+
     await _storageService.saveSample(sample);
 
-    final isPending = _storageService.isFromCache;
+    final isPending = !_storageService.isInternetConnected || _storageService.isFromCache;
     final message = isPending
         ? 'Pengujian selesai. Tersimpan di perangkat.'
-        : 'Pengujian ${_parameters.analyte.title} Selesai!';
+        : 'Pengujian Elektrokimia Selesai!';
 
     // Show completion snackbar with action
     if (!mounted) return;
@@ -241,16 +258,16 @@ class _LiveMeasurementScreenState extends State<LiveMeasurementScreen> {
 
     return Scaffold(
       appBar: AppBar(
-        title: Column(
+        title: const Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Text(
+            Text(
               'Uji Elektrokimia PortaStat',
               style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
             ),
             Text(
-              '${_parameters.technique.shortName} • ${_parameters.analyte.title}',
-              style: const TextStyle(fontSize: 11, color: Colors.grey),
+              'Deteksi Otomatis Kualitas Air',
+              style: TextStyle(fontSize: 11, color: Colors.grey),
             ),
           ],
         ),
@@ -289,25 +306,19 @@ class _LiveMeasurementScreenState extends State<LiveMeasurementScreen> {
             if (isScanning || _currentState == ScanExecutionState.completed)
               const SizedBox(height: 12),
 
+            // Hardware LED D17 Status Indicator (ON = Clean, OFF = Dirty)
+            if (_currentState == ScanExecutionState.completed && _lastLedIsClean != null) ...[
+              _buildLedStatusCard(_lastLedIsClean!, isDark),
+              const SizedBox(height: 12),
+            ],
+
             // Live Peak Results Summary
             if (_detectedPeaks.isNotEmpty)
               _buildLivePeaksCard(isDark),
             if (_detectedPeaks.isNotEmpty)
               const SizedBox(height: 12),
 
-            // Preset & Parameter controls
-            FieldParameterCard(
-              parameters: _parameters,
-              onParametersChanged: (newParams) {
-                setState(() => _parameters = newParams);
-              },
-              isScanning: isScanning,
-            ),
-            const SizedBox(height: 14),
-
-            // Analyte Preset Selector Row
-            _buildAnalyteSelector(isDark, isScanning),
-            const SizedBox(height: 20),
+            const SizedBox(height: 8),
 
             // Action Buttons Bar
             _buildActionControlButtons(isScanning),
@@ -633,6 +644,53 @@ class _LiveMeasurementScreenState extends State<LiveMeasurementScreen> {
     );
   }
 
+  Widget _buildLedStatusCard(bool isClean, bool isDark) {
+    final color = isClean ? const Color(0xFF10B981) : const Color(0xFFEF4444);
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: isDark ? 0.16 : 0.08),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: color.withValues(alpha: 0.4)),
+      ),
+      child: Row(
+        children: [
+          Icon(
+            isClean ? Icons.lightbulb_rounded : Icons.lightbulb_outline_rounded,
+            color: color,
+            size: 22,
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  isClean ? 'LED D17: NYALA — Air Bersih' : 'LED D17: MATI — Air Kotor / Tercemar',
+                  style: TextStyle(
+                    fontWeight: FontWeight.bold,
+                    fontSize: 13,
+                    color: color,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  isClean
+                      ? 'Pin GPIO17 (D17) HIGH: sampel memenuhi batas aman.'
+                      : 'Pin GPIO17 (D17) LOW: terdeteksi kontaminan / perlu penanganan.',
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    color: isDark ? Colors.white70 : Colors.black54,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildLivePeaksCard(bool isDark) {
     return Card(
       elevation: 0,
@@ -700,45 +758,6 @@ class _LiveMeasurementScreenState extends State<LiveMeasurementScreen> {
     );
   }
 
-  Widget _buildAnalyteSelector(bool isDark, bool isScanning) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        const Text(
-          'Target Analit / Kontaminan:',
-          style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
-        ),
-        const SizedBox(height: 8),
-        Wrap(
-          spacing: 8,
-          runSpacing: 6,
-          children: TargetAnalyte.values.map((analyte) {
-            final isSelected = _parameters.analyte == analyte;
-            return ChoiceChip(
-              label: Text(analyte.title),
-              selected: isSelected,
-              onSelected: isScanning
-                  ? null
-                  : (selected) {
-                      if (selected) {
-                        setState(() {
-                          _parameters = ScanParameters.presetFor(analyte);
-                        });
-                      }
-                    },
-              selectedColor: const Color(0xFF0284C7),
-              labelStyle: TextStyle(
-                color: isSelected ? Colors.white : (isDark ? Colors.white70 : Colors.black87),
-                fontSize: 11.5,
-                fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
-              ),
-            );
-          }).toList(),
-        ),
-      ],
-    );
-  }
-
   Widget _buildActionControlButtons(bool isScanning) {
     if (isScanning) {
       return FilledButton.icon(
@@ -795,7 +814,9 @@ class _LiveMeasurementScreenState extends State<LiveMeasurementScreen> {
       onPressed: _handleStartScan,
       icon: const Icon(Icons.play_arrow_rounded, size: 24),
       label: Text(
-        'Mulai Uji Elektrokimia (${_parameters.analyte.symbol})',
+        _parameters.analyte == TargetAnalyte.custom
+            ? 'Mulai Uji Elektrokimia'
+            : 'Mulai Uji Elektrokimia (${_parameters.analyte.symbol})',
         style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
       ),
       style: FilledButton.styleFrom(

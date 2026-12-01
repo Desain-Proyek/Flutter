@@ -62,20 +62,13 @@ class WaterAnalyzerService {
     return detected;
   }
 
-  /// Match unknown peak potential to known heavy metal redox couple
+  /// Match peak potential in auto/raw mode to Copper (Tembaga) only.
   TargetAnalyte? _matchAnalyteFromPotential(double potential) {
-    TargetAnalyte? bestMatch;
-    double minDiff = 0.15; // ±150mV tolerance window
-
-    for (final analyte in TargetAnalyte.values) {
-      if (analyte == TargetAnalyte.custom || analyte == TargetAnalyte.phLevel) continue;
-      final diff = (potential - analyte.typicalRedoxPeakV).abs();
-      if (diff < minDiff) {
-        minDiff = diff;
-        bestMatch = analyte;
-      }
+    final diff = (potential - TargetAnalyte.copper.typicalRedoxPeakV).abs();
+    if (diff < 0.25) {
+      return TargetAnalyte.copper;
     }
-    return bestMatch;
+    return null;
   }
 
   /// Calculate Water Quality Index (WQI) score from 0 to 100
@@ -129,26 +122,63 @@ class WaterAnalyzerService {
   }) {
     final peaks = detectPeaks(points: points, params: params);
 
-    // Contaminant reading: never fabricate concentration if no peak is detected
-    final double measuredConc =
-        peaks.isNotEmpty ? peaks.first.estimatedConcentrationMgL : 0.0;
+    // Build contaminant reading (in raw/custom mode, report only Copper / Tembaga
+    // to determine safe vs unsafe without cluttering with other metals).
+    // Never fabricate concentration if no peak is detected.
+    final List<ContaminantReading> readings;
+    if (params.analyte == TargetAnalyte.custom) {
+      final copperPeaks =
+          peaks.where((p) => p.matchedAnalyte == TargetAnalyte.copper).toList();
+      final selectedPeak = copperPeaks.isNotEmpty
+          ? copperPeaks.reduce((a, b) => a.netHeightMicroA >= b.netHeightMicroA ? a : b)
+          : (peaks.isNotEmpty
+              ? peaks.reduce((a, b) => a.netHeightMicroA >= b.netHeightMicroA ? a : b)
+              : null);
 
-    final double peakPot =
-        peaks.isNotEmpty ? peaks.first.potentialV : params.analyte.typicalRedoxPeakV;
-    final double peakCur =
-        peaks.isNotEmpty ? peaks.first.peakCurrentMicroA : 0.0;
+      final conc = selectedPeak?.estimatedConcentrationMgL ?? 0.0;
+      final threshold = TargetAnalyte.copper.whoThreshold;
+      readings = [
+        ContaminantReading(
+          analyte: TargetAnalyte.copper,
+          measuredValue: conc,
+          unit: TargetAnalyte.copper.unit,
+          thresholdLimit: threshold,
+          isExceeded: selectedPeak != null && conc > threshold,
+          peakPotentialV:
+              selectedPeak?.potentialV ?? TargetAnalyte.copper.typicalRedoxPeakV,
+          peakCurrentMicroA: selectedPeak?.peakCurrentMicroA ?? 0.0,
+        ),
+      ];
+    } else if (peaks.isNotEmpty) {
+      final peak = peaks.first;
+      final analyte = peak.matchedAnalyte ?? params.analyte;
+      final conc = peak.estimatedConcentrationMgL;
+      final threshold = analyte.whoThreshold;
+      readings = [
+        ContaminantReading(
+          analyte: analyte,
+          measuredValue: conc,
+          unit: analyte.unit,
+          thresholdLimit: threshold,
+          isExceeded: threshold > 0 && conc > threshold,
+          peakPotentialV: peak.potentialV,
+          peakCurrentMicroA: peak.peakCurrentMicroA,
+        ),
+      ];
+    } else {
+      readings = [
+        ContaminantReading(
+          analyte: params.analyte,
+          measuredValue: 0.0,
+          unit: params.analyte.unit,
+          thresholdLimit: params.analyte.whoThreshold,
+          isExceeded: false,
+          peakPotentialV: params.analyte.typicalRedoxPeakV,
+          peakCurrentMicroA: 0.0,
+        ),
+      ];
+    }
 
-    final reading = ContaminantReading(
-      analyte: params.analyte,
-      measuredValue: measuredConc,
-      unit: params.analyte.unit,
-      thresholdLimit: params.analyte.whoThreshold,
-      isExceeded: peaks.isNotEmpty && measuredConc > params.analyte.whoThreshold,
-      peakPotentialV: peakPot,
-      peakCurrentMicroA: peakCur,
-    );
-
-    final readings = [reading];
     final wqi = calculateWQI(readings);
     final status = evaluateSafety(readings, wqi);
 

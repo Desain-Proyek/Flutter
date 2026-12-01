@@ -1,9 +1,9 @@
 /// Connection status of PortaStat hardware
 enum HardwareConnectionState {
-  disconnected('Terputus', 'Perangkat tidak terhubung'),
-  scanning('Memindai...', 'Mencari perangkat PortaStat terdekat'),
-  connecting('Menghubungkan...', 'Menyinkronkan saluran BLE/Serial'),
-  connected('Terhubung (BLE)', 'PortaStat Siap Digunakan'),
+  disconnected('Terputus', 'Perangkat Wi-Fi ESP32 tidak terhubung'),
+  scanning('Memindai Wi-Fi...', 'Mencari perangkat PortaStat ESP32 di jaringan'),
+  connecting('Menghubungkan...', 'Menyambungkan WebSocket ke Wi-Fi ESP32'),
+  connected('Terhubung (Wi-Fi)', 'PortaStat ESP32 Siap Digunakan'),
   simulator('Mode Simulator', 'Simulasi elektrokimia internal (Standby)');
 
   final String label;

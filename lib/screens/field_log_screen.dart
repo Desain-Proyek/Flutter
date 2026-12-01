@@ -190,7 +190,12 @@ class _FieldLogScreenState extends State<FieldLogScreen> {
               Expanded(
                 child: RefreshIndicator(
                   onRefresh: () async {
-                    await _storageService.loadSamplesFromFirestore();
+                    final hasInternet = await _storageService.checkInternetConnection();
+                    if (hasInternet) {
+                      await _storageService.syncPendingSamples();
+                    } else {
+                      await _storageService.loadSamplesFromFirestore();
+                    }
                     if (mounted) setState(() {});
                   },
                   child: filteredSamples.isEmpty
@@ -284,6 +289,32 @@ class _FieldLogScreenState extends State<FieldLogScreen> {
                   Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
+                      if (sample.isPendingSync) ...[
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFF59E0B).withValues(alpha: 0.15),
+                            borderRadius: BorderRadius.circular(6),
+                            border: Border.all(color: const Color(0xFFF59E0B).withValues(alpha: 0.5)),
+                          ),
+                          child: const Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(Icons.cloud_upload_outlined, size: 11, color: Color(0xFFD97706)),
+                              SizedBox(width: 3),
+                              Text(
+                                'Belum terkirim',
+                                style: TextStyle(
+                                  color: Color(0xFFD97706),
+                                  fontWeight: FontWeight.w800,
+                                  fontSize: 10.5,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                      ],
                       if (sample.isSimulated) ...[
                         Container(
                           padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),

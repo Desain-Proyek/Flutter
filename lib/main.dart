@@ -3,7 +3,6 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'screens/home_dashboard_screen.dart';
 import 'screens/live_measurement_screen.dart';
 import 'screens/field_log_screen.dart';
-import 'screens/hardware_diy_guide_screen.dart';
 import 'screens/settings_screen.dart';
 import 'screens/login_screen.dart';
 import 'screens/disaster_map_screen.dart';
@@ -219,7 +218,6 @@ class _MainNavigationContainerState extends State<MainNavigationContainer> {
       const LiveMeasurementScreen(),
       const FieldLogScreen(),
       const DisasterMapScreen(),
-      const HardwareDIYGuideScreen(),
       SettingsScreen(
         isHighContrast: widget.isHighContrast,
         onHighContrastChanged: widget.onHighContrastChanged,
@@ -256,11 +254,6 @@ class _MainNavigationContainerState extends State<MainNavigationContainer> {
             icon: Icon(Icons.map_outlined),
             selectedIcon: Icon(Icons.map_rounded, color: Color(0xFF0284C7)),
             label: 'Peta Wilayah',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.build_outlined),
-            selectedIcon: Icon(Icons.build_rounded, color: Color(0xFF0284C7)),
-            label: 'Perakitan',
           ),
           NavigationDestination(
             icon: Icon(Icons.settings_outlined),

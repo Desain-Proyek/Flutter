@@ -242,7 +242,7 @@ class OfflineIndicatorBadge extends StatelessWidget {
                       );
                       final isConnected = await storageService.checkInternetConnection();
                       if (isConnected) {
-                        await storageService.loadSamplesFromFirestore();
+                        await storageService.syncPendingSamples();
                         if (context.mounted) {
                           ScaffoldMessenger.of(context).showSnackBar(
                             const SnackBar(
@@ -333,20 +333,24 @@ class OfflineStatusBar extends StatelessWidget {
                 onTap: () {
                   storageService.checkInternetConnection().then((hasInternet) {
                     if (hasInternet) {
-                      storageService.loadSamplesFromFirestore();
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        const SnackBar(
-                          content: Text('Terhubung kembali! Menyinkronkan data cloud...'),
-                          backgroundColor: Color(0xFF10B981),
-                        ),
-                      );
+                      storageService.syncPendingSamples();
+                      if (context.mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(
+                            content: Text('Terhubung kembali! Menyinkronkan data cloud...'),
+                            backgroundColor: Color(0xFF10B981),
+                          ),
+                        );
+                      }
                     } else {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        const SnackBar(
-                          content: Text('Koneksi internet belum terdeteksi. Tetap offline.'),
-                          backgroundColor: Color(0xFFD97706),
-                        ),
-                      );
+                      if (context.mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(
+                            content: Text('Koneksi internet belum terdeteksi. Tetap offline.'),
+                            backgroundColor: Color(0xFFD97706),
+                          ),
+                        );
+                      }
                     }
                   });
                 },
