@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import '../models/electrochemical_test.dart';
 import '../models/water_sample.dart';
 import '../models/mitigation_guide.dart';
 import '../services/storage_service.dart';
@@ -60,10 +59,6 @@ class AnalysisReportScreen extends StatelessWidget {
 
             // Water Quality Gauge & Verdict
             _buildGaugeCard(isDark),
-            const SizedBox(height: 16),
-
-            // Contaminants Comparison Table
-            _buildContaminantsTable(isDark),
             const SizedBox(height: 16),
 
             // Emergency Disaster Mitigation Instructions
@@ -214,127 +209,6 @@ class AnalysisReportScreen extends StatelessWidget {
                 height: 1.35,
               ),
             ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildContaminantsTable(bool isDark) {
-    final copperReadings =
-        sample.readings.where((r) => r.analyte == TargetAnalyte.copper).toList();
-    final displayedReadings =
-        copperReadings.isNotEmpty ? copperReadings : sample.readings;
-
-    return Card(
-      elevation: 0,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(16),
-        side: BorderSide(color: isDark ? Colors.white12 : Colors.black12),
-      ),
-      child: Padding(
-        padding: const EdgeInsets.all(16.0),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Text(
-              'Rincian Konsentrasi Kontaminan Elektrokimia',
-              style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
-            ),
-            const SizedBox(height: 12),
-            ...displayedReadings.map((reading) {
-              final ratio = reading.measuredValue / (reading.thresholdLimit > 0 ? reading.thresholdLimit : 0.01);
-              final isExceeded = reading.isExceeded;
-
-              return Container(
-                margin: const EdgeInsets.only(bottom: 12),
-                padding: const EdgeInsets.all(12),
-                decoration: BoxDecoration(
-                  color: isDark ? Colors.white.withValues(alpha: 0.04) : Colors.black.withValues(alpha: 0.02),
-                  borderRadius: BorderRadius.circular(12),
-                  border: Border.all(
-                    color: isExceeded
-                        ? const Color(0xFFEF4444).withValues(alpha: 0.4)
-                        : const Color(0xFF10B981).withValues(alpha: 0.3),
-                  ),
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        Row(
-                          children: [
-                            Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
-                              decoration: BoxDecoration(
-                                color: isExceeded ? const Color(0xFFEF4444) : const Color(0xFF10B981),
-                                borderRadius: BorderRadius.circular(6),
-                              ),
-                              child: Text(
-                                reading.analyte.symbol,
-                                style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 11),
-                              ),
-                            ),
-                            const SizedBox(width: 8),
-                            Text(
-                              reading.analyte.title,
-                              style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13.5),
-                            ),
-                          ],
-                        ),
-                        Text(
-                          '${reading.measuredValue.toStringAsFixed(4)} ${reading.unit}',
-                          style: TextStyle(
-                            fontWeight: FontWeight.w900,
-                            fontSize: 14,
-                            color: isExceeded ? const Color(0xFFEF4444) : const Color(0xFF10B981),
-                            fontFamily: 'monospace',
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 8),
-                    // Progress limit bar
-                    ClipRRect(
-                      borderRadius: BorderRadius.circular(4),
-                      child: LinearProgressIndicator(
-                        value: (ratio / 2.0).clamp(0.0, 1.0),
-                        backgroundColor: Colors.grey.withValues(alpha: 0.2),
-                        valueColor: AlwaysStoppedAnimation<Color>(
-                          isExceeded ? const Color(0xFFEF4444) : const Color(0xFF10B981),
-                        ),
-                        minHeight: 6,
-                      ),
-                    ),
-                    const SizedBox(height: 6),
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        Text(
-                          'Batas Baku Mutu (WHO): ${reading.thresholdLimit} ${reading.unit}',
-                          style: const TextStyle(fontSize: 11, color: Colors.grey),
-                        ),
-                        Text(
-                          isExceeded ? '⚠️ Melebihi Batas (${ratio.toStringAsFixed(1)}x)' : '✓ Memenuhi Standar',
-                          style: TextStyle(
-                            fontSize: 11,
-                            fontWeight: FontWeight.bold,
-                            color: isExceeded ? const Color(0xFFEF4444) : const Color(0xFF10B981),
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
-                      'Resiko: ${reading.analyte.healthRisk}',
-                      style: TextStyle(fontSize: 11, color: isDark ? Colors.white60 : Colors.black54),
-                    ),
-                  ],
-                ),
-              );
-            }),
           ],
         ),
       ),

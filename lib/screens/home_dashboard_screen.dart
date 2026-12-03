@@ -7,7 +7,6 @@ import '../services/alert_service.dart';
 import '../services/location_service.dart';
 import '../services/potentiostat_service.dart';
 import '../services/storage_service.dart';
-import '../widgets/water_quality_gauge.dart';
 import '../widgets/connection_badge.dart';
 import '../widgets/offline_indicator_badge.dart';
 import 'live_measurement_screen.dart';
@@ -89,15 +88,6 @@ class _HomeDashboardScreenState extends State<HomeDashboardScreen> {
           dismissedIds: _dismissedAlertIds,
         );
 
-        // Calculate average WQI
-        final double avgWqi = samples.isNotEmpty
-            ? samples.map((s) => s.waterQualityIndex).reduce((a, b) => a + b) / samples.length
-            : 85.0;
-
-        final WaterSafetyStatus overallStatus = avgWqi > 75
-            ? WaterSafetyStatus.safe
-            : (avgWqi > 50 ? WaterSafetyStatus.moderate : WaterSafetyStatus.danger);
-
         return Scaffold(
           appBar: AppBar(
             title: Row(
@@ -168,8 +158,8 @@ class _HomeDashboardScreenState extends State<HomeDashboardScreen> {
                   _buildDisasterStatusBanner(isDark),
                   const SizedBox(height: 18),
 
-                  // Overall Water Quality Card
-                  _buildOverallGaugeCard(avgWqi, overallStatus, samples.length, isDark),
+                  // Overall Water Quality Summary Card (Clean vs Dirty per Location)
+                  _buildLocationSummaryCard(samples, isDark),
                   const SizedBox(height: 22),
 
                   // Rapid Field Test Shortcuts (1-Tap Test) - Sementara di-comment
@@ -422,7 +412,38 @@ class _HomeDashboardScreenState extends State<HomeDashboardScreen> {
     );
   }
 
-  Widget _buildOverallGaugeCard(double avgWqi, WaterSafetyStatus status, int sampleCount, bool isDark) {
+  Widget _buildLocationSummaryCard(List<WaterSample> samples, bool isDark) {
+    final int totalClean =
+        samples.where((s) => s.safetyStatus == WaterSafetyStatus.safe).length;
+    final int totalDirty = samples.length - totalClean;
+
+    // Group clean vs dirty test counts by location name
+    final Map<String, ({String name, int clean, int dirty})> byLocation = {};
+    for (final sample in samples) {
+      final rawName = sample.locationName.trim().isEmpty
+          ? 'Lokasi Tanpa Nama'
+          : sample.locationName.trim();
+      final key = rawName.toLowerCase();
+      final isClean = sample.safetyStatus == WaterSafetyStatus.safe;
+      final existing = byLocation[key];
+      if (existing == null) {
+        byLocation[key] = (
+          name: rawName,
+          clean: isClean ? 1 : 0,
+          dirty: isClean ? 0 : 1,
+        );
+      } else {
+        byLocation[key] = (
+          name: existing.name,
+          clean: existing.clean + (isClean ? 1 : 0),
+          dirty: existing.dirty + (isClean ? 0 : 1),
+        );
+      }
+    }
+
+    final locationEntries = byLocation.values.toList()
+      ..sort((a, b) => (b.clean + b.dirty).compareTo(a.clean + a.dirty));
+
     return Card(
       elevation: 0,
       shape: RoundedRectangleBorder(
@@ -432,6 +453,7 @@ class _HomeDashboardScreenState extends State<HomeDashboardScreen> {
       child: Padding(
         padding: const EdgeInsets.all(18.0),
         child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -447,25 +469,198 @@ class _HomeDashboardScreenState extends State<HomeDashboardScreen> {
                     borderRadius: BorderRadius.circular(6),
                   ),
                   child: Text(
-                    '$sampleCount Titik Teruji',
+                    '${samples.length} Total Uji',
                     style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600),
                   ),
                 ),
               ],
             ),
-            const SizedBox(height: 12),
-            WaterQualityGauge(score: avgWqi, status: status, size: 190),
-            const SizedBox(height: 12),
-            Text(
-              status.description,
-              textAlign: TextAlign.center,
-              style: TextStyle(
-                fontSize: 12,
-                color: isDark ? Colors.white70 : const Color(0xFF475569),
-                height: 1.35,
-              ),
-            ),
             const SizedBox(height: 14),
+
+            // Total Clean vs Dirty Summary
+            Row(
+              children: [
+                Expanded(
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFF10B981).withValues(alpha: isDark ? 0.18 : 0.10),
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(
+                        color: const Color(0xFF10B981).withValues(alpha: 0.35),
+                      ),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Row(
+                          children: [
+                            Icon(Icons.check_circle_rounded, color: Color(0xFF10B981), size: 18),
+                            SizedBox(width: 6),
+                            Text(
+                              'Uji Bersih',
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w700,
+                                color: Color(0xFF10B981),
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 6),
+                        Text(
+                          '$totalClean',
+                          style: const TextStyle(
+                            fontSize: 26,
+                            fontWeight: FontWeight.w900,
+                            color: Color(0xFF10B981),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFEF4444).withValues(alpha: isDark ? 0.18 : 0.10),
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(
+                        color: const Color(0xFFEF4444).withValues(alpha: 0.35),
+                      ),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Row(
+                          children: [
+                            Icon(Icons.warning_rounded, color: Color(0xFFEF4444), size: 18),
+                            SizedBox(width: 6),
+                            Text(
+                              'Uji Kotor',
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w700,
+                                color: Color(0xFFEF4444),
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 6),
+                        Text(
+                          '$totalDirty',
+                          style: const TextStyle(
+                            fontSize: 26,
+                            fontWeight: FontWeight.w900,
+                            color: Color(0xFFEF4444),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            ),
+
+            const SizedBox(height: 16),
+
+            // Per-location Clean vs Dirty Breakdown
+            if (locationEntries.isEmpty)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 12),
+                child: Center(
+                  child: Text(
+                    'Belum ada data pengujian per lokasi.',
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: isDark ? Colors.white60 : Colors.black54,
+                    ),
+                  ),
+                ),
+              )
+            else ...[
+              Text(
+                'Ringkasan Per Lokasi (${locationEntries.length} Lokasi)',
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.bold,
+                  color: isDark ? Colors.white70 : const Color(0xFF475569),
+                ),
+              ),
+              const SizedBox(height: 8),
+              ...locationEntries.map((loc) {
+                return Container(
+                  margin: const EdgeInsets.only(bottom: 8),
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                  decoration: BoxDecoration(
+                    color: isDark
+                        ? Colors.white.withValues(alpha: 0.04)
+                        : Colors.black.withValues(alpha: 0.025),
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(
+                      color: isDark ? Colors.white10 : Colors.black.withValues(alpha: 0.06),
+                    ),
+                  ),
+                  child: Row(
+                    children: [
+                      const Icon(
+                        Icons.location_on_outlined,
+                        size: 16,
+                        color: Color(0xFF0284C7),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          loc.name,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontWeight: FontWeight.w600,
+                            fontSize: 12.5,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFF10B981).withValues(alpha: 0.14),
+                          borderRadius: BorderRadius.circular(6),
+                        ),
+                        child: Text(
+                          '${loc.clean} Bersih',
+                          style: const TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.bold,
+                            color: Color(0xFF10B981),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFEF4444).withValues(alpha: 0.14),
+                          borderRadius: BorderRadius.circular(6),
+                        ),
+                        child: Text(
+                          '${loc.dirty} Kotor',
+                          style: const TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.bold,
+                            color: Color(0xFFEF4444),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                );
+              }),
+            ],
+
+            const SizedBox(height: 10),
             OutlinedButton.icon(
               onPressed: () => widget.onNavigateTab(3), // Navigate to Map tab (index 3)
               style: OutlinedButton.styleFrom(

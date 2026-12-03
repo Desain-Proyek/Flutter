@@ -32,7 +32,7 @@ abstract class WifiWsTransport {
   /// Send a command line to the connected ESP32.
   bool sendLine(String line);
 
-  /// Close the active WebSocket connection.
+  /// Close the active WebSocket connection.a
   Future<void> disconnect();
 
   /// Release all resources.

@@ -146,15 +146,39 @@ class _VoltammogramPainter extends CustomPainter {
       bgPaint,
     );
 
+    // Light moving-average smoothing on Y values for cleaner visual rendering
+    final List<VoltammogramPoint> displayPoints;
+    if (points.length >= 9) {
+      const int radius = 2;
+      displayPoints = List<VoltammogramPoint>.generate(points.length, (i) {
+        final start = max(0, i - radius);
+        final end = min(points.length - 1, i + radius);
+        double sum = 0.0;
+        for (int j = start; j <= end; j++) {
+          sum += points[j].currentMicroA;
+        }
+        final avgCurrent = sum / (end - start + 1);
+        final src = points[i];
+        return VoltammogramPoint(
+          potentialV: src.potentialV,
+          currentMicroA: avgCurrent,
+          timestampSec: src.timestampSec,
+          cycleIndex: src.cycleIndex,
+        );
+      });
+    } else {
+      displayPoints = points;
+    }
+
     // Coordinate ranges
     double minX = -1.0;
     double maxX = 1.0;
     double minY = -2.0;
     double maxY = 15.0;
 
-    if (points.isNotEmpty) {
-      final xVals = points.map((p) => p.potentialV).toList();
-      final yVals = points.map((p) => p.currentMicroA).toList();
+    if (displayPoints.isNotEmpty) {
+      final xVals = displayPoints.map((p) => p.potentialV).toList();
+      final yVals = displayPoints.map((p) => p.currentMicroA).toList();
 
       minX = xVals.reduce(min);
       maxX = xVals.reduce(max);
@@ -240,31 +264,53 @@ class _VoltammogramPainter extends CustomPainter {
         ],
       ).createShader(chartRect);
 
+    // Check whether X is mostly monotonic (single sweep) before filling under curve
+    bool isMonotonicX = true;
+    if (displayPoints.length > 2) {
+      int dir = 0;
+      for (int i = 1; i < displayPoints.length; i++) {
+        final dx = displayPoints[i].potentialV - displayPoints[i - 1].potentialV;
+        if (dx.abs() < 1e-6) continue;
+        final stepDir = dx > 0 ? 1 : -1;
+        if (dir == 0) {
+          dir = stepDir;
+        } else if (dir != stepDir) {
+          isMonotonicX = false;
+          break;
+        }
+      }
+    }
+
     final path = Path();
     final fillPath = Path();
 
-    final firstPt = toCanvas(points.first.potentialV, points.first.currentMicroA);
+    final firstPt = toCanvas(displayPoints.first.potentialV, displayPoints.first.currentMicroA);
     path.moveTo(firstPt.dx, firstPt.dy);
     fillPath.moveTo(firstPt.dx, chartRect.bottom);
     fillPath.lineTo(firstPt.dx, firstPt.dy);
 
-    for (int i = 1; i < points.length; i++) {
-      final pt = toCanvas(points[i].potentialV, points[i].currentMicroA);
+    for (int i = 1; i < displayPoints.length; i++) {
+      final pt = toCanvas(displayPoints[i].potentialV, displayPoints[i].currentMicroA);
       path.lineTo(pt.dx, pt.dy);
       fillPath.lineTo(pt.dx, pt.dy);
     }
 
-    final lastPt = toCanvas(points.last.potentialV, points.last.currentMicroA);
+    final lastPt = toCanvas(displayPoints.last.potentialV, displayPoints.last.currentMicroA);
     fillPath.lineTo(lastPt.dx, chartRect.bottom);
     fillPath.close();
 
-    canvas.drawPath(fillPath, fillPaint);
+    if (isMonotonicX) {
+      canvas.drawPath(fillPath, fillPaint);
+    }
     canvas.drawPath(path, curvePaint);
 
-    // Draw Peak Highlights & Annotations
-    for (final peak in detectedPeaks) {
-      final peakPos = toCanvas(peak.potentialV, peak.peakCurrentMicroA);
-      
+    // Draw only the single strongest peak highlight & annotation to prevent overlapping labels
+    if (detectedPeaks.isNotEmpty) {
+      final primaryPeak = detectedPeaks.reduce(
+        (a, b) => a.netHeightMicroA >= b.netHeightMicroA ? a : b,
+      );
+      final peakPos = toCanvas(primaryPeak.potentialV, primaryPeak.peakCurrentMicroA);
+
       // Peak ring
       final ringPaint = Paint()
         ..color = const Color(0xFFE11D48)
@@ -275,8 +321,8 @@ class _VoltammogramPainter extends CustomPainter {
       final centerDot = Paint()..color = Colors.white;
       canvas.drawCircle(peakPos, 3.0, centerDot);
 
-      // Peak label annotation
-      _drawPeakAnnotation(canvas, peakPos, peak, isDark);
+      // Peak label annotation clamped inside chart bounds
+      _drawPeakAnnotation(canvas, peakPos, primaryPeak, chartRect, isDark);
     }
 
     // Draw Scanning Active Dot
@@ -403,7 +449,13 @@ class _VoltammogramPainter extends CustomPainter {
     canvas.restore();
   }
 
-  void _drawPeakAnnotation(Canvas canvas, Offset pos, DetectedPeak peak, bool isDark) {
+  void _drawPeakAnnotation(
+    Canvas canvas,
+    Offset pos,
+    DetectedPeak peak,
+    Rect chartRect,
+    bool isDark,
+  ) {
     final name = peak.matchedAnalyte?.symbol ?? 'Peak';
     final text = '$name (${peak.potentialV.toStringAsFixed(2)}V, ${peak.peakCurrentMicroA.toStringAsFixed(1)}μA)';
 
@@ -414,11 +466,17 @@ class _VoltammogramPainter extends CustomPainter {
     );
     final tp = TextPainter(text: textSpan, textDirection: TextDirection.ltr)..layout();
 
-    final bubbleRect = Rect.fromCenter(
-      center: Offset(pos.dx, pos.dy - 16),
-      width: tp.width + 10,
-      height: tp.height + 6,
+    final bubbleWidth = tp.width + 10;
+    final bubbleHeight = tp.height + 6;
+    final clampedLeft = (pos.dx - bubbleWidth / 2).clamp(
+      chartRect.left + 4,
+      chartRect.right - bubbleWidth - 4,
     );
+    final clampedTop = (pos.dy - bubbleHeight - 10 < chartRect.top + 4)
+        ? pos.dy + 10
+        : pos.dy - bubbleHeight - 10;
+
+    final bubbleRect = Rect.fromLTWH(clampedLeft, clampedTop, bubbleWidth, bubbleHeight);
 
     canvas.drawRRect(RRect.fromRectAndRadius(bubbleRect, const Radius.circular(4)), bgPaint);
     tp.paint(canvas, Offset(bubbleRect.left + 5, bubbleRect.top + 3));

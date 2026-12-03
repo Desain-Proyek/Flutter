@@ -176,8 +176,6 @@ class _Esp32WifiConnectionSheetState extends State<_Esp32WifiConnectionSheet> {
         final status = snapshot.data ?? const DeviceStatus();
         final isWifiConnected =
             status.connectionState == HardwareConnectionState.connected;
-        final isSimulator =
-            status.connectionState == HardwareConnectionState.simulator;
 
         return SingleChildScrollView(
           padding: EdgeInsets.fromLTRB(20, 16, 20, 24 + bottomInset),
@@ -371,52 +369,6 @@ class _Esp32WifiConnectionSheetState extends State<_Esp32WifiConnectionSheet> {
                   ],
                 ),
               ),
-              const SizedBox(height: 12),
-
-              // Section 2: Simulator Mode Option
-              ListTile(
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(12),
-                  side: BorderSide(
-                    color: isSimulator
-                        ? const Color(0xFF0284C7).withValues(alpha: 0.5)
-                        : (isDark ? Colors.white12 : Colors.black12),
-                  ),
-                ),
-                leading: const CircleAvatar(
-                  backgroundColor: Color(0xFF0284C7),
-                  child: Icon(Icons.science_outlined, color: Colors.white),
-                ),
-                title: const Text(
-                  'Mode Simulator Elektrokimia',
-                  style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13.5),
-                ),
-                subtitle: const Text(
-                  'Simulasi respons redoks internal tanpa hardware ESP32.',
-                  style: TextStyle(fontSize: 12),
-                ),
-                trailing: isSimulator
-                    ? const Icon(Icons.check_circle, color: Color(0xFF10B981))
-                    : OutlinedButton(
-                        onPressed: () {
-                          _service.setDeviceConnection(
-                            HardwareConnectionState.simulator,
-                          );
-                          Navigator.pop(context);
-                        },
-                        child: const Text(
-                          'Aktifkan',
-                          style: TextStyle(fontSize: 12),
-                        ),
-                      ),
-                onTap: () {
-                  _service.setDeviceConnection(
-                    HardwareConnectionState.simulator,
-                  );
-                  Navigator.pop(context);
-                },
-              ),
-
               if (_feedbackMessage != null) ...[
                 const SizedBox(height: 10),
                 Container(

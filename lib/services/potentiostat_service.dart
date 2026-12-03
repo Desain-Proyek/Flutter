@@ -583,7 +583,7 @@ class PotentiostatService {
 
     if (_deviceStatus.connectionState != HardwareConnectionState.simulator) {
       _hardwareMessageController.add(
-        'Wi-Fi ESP32 belum terhubung. Sambungkan ke Hotspot $defaultApSsid ($defaultEsp32Host) atau gunakan Mode Simulator.',
+        'Wi-Fi ESP32 belum terhubung. Sambungkan ke Hotspot $defaultApSsid ($defaultEsp32Host).',
       );
       return;
     }

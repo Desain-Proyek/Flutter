@@ -10,6 +10,41 @@ class WaterAnalyzerService {
   factory WaterAnalyzerService() => _instance;
   WaterAnalyzerService._internal();
 
+  /// Light moving-average smoothing to suppress ADC quantization/electrical noise.
+  List<double> _smoothCurrents(List<VoltammogramPoint> points, {int radius = 2}) {
+    final n = points.length;
+    if (n < 15) {
+      return points.map((p) => p.currentMicroA).toList();
+    }
+    return List<double>.generate(n, (i) {
+      final start = max(0, i - radius);
+      final end = min(n - 1, i + radius);
+      double sum = 0.0;
+      for (int j = start; j <= end; j++) {
+        sum += points[j].currentMicroA;
+      }
+      return sum / (end - start + 1);
+    });
+  }
+
+  /// Estimate adaptive noise floor from median step-to-step variation and signal span.
+  double _adaptivePeakThreshold(List<double> currents) {
+    if (currents.length < 15) return 0.15;
+
+    final minVal = currents.reduce(min);
+    final maxVal = currents.reduce(max);
+    final span = (maxVal - minVal).abs();
+
+    final diffs = <double>[];
+    for (int i = 1; i < currents.length; i++) {
+      diffs.add((currents[i] - currents[i - 1]).abs());
+    }
+    diffs.sort();
+    final medianDiff = diffs[diffs.length ~/ 2];
+
+    return max(0.15, max(medianDiff * 2.5, span * 0.18));
+  }
+
   /// Analyze raw voltammogram data to find redox peaks and convert to concentration
   List<DetectedPeak> detectPeaks({
     required List<VoltammogramPoint> points,
@@ -17,15 +52,17 @@ class WaterAnalyzerService {
   }) {
     if (points.length < 5) return [];
 
+    final currents = _smoothCurrents(points);
+    final minProminence = _adaptivePeakThreshold(currents);
     final List<DetectedPeak> detected = [];
 
-    // Find local maxima with minimum peak prominence
-    for (int i = 2; i < points.length - 2; i++) {
-      final pPrev2 = points[i - 2].currentMicroA;
-      final pPrev1 = points[i - 1].currentMicroA;
-      final pCurr = points[i].currentMicroA;
-      final pNext1 = points[i + 1].currentMicroA;
-      final pNext2 = points[i + 2].currentMicroA;
+    // Find local maxima with adaptive minimum peak prominence
+    for (int i = 2; i < currents.length - 2; i++) {
+      final pPrev2 = currents[i - 2];
+      final pPrev1 = currents[i - 1];
+      final pCurr = currents[i];
+      final pNext1 = currents[i + 1];
+      final pNext2 = currents[i + 2];
 
       // Local maximum condition
       if (pCurr > pPrev1 && pCurr > pPrev2 && pCurr > pNext1 && pCurr > pNext2) {
@@ -33,9 +70,9 @@ class WaterAnalyzerService {
         final double baseline = (pPrev2 + pNext2) / 2.0;
         final double netHeight = pCurr - baseline;
 
-        if (netHeight > 0.15) { // Minimum threshold for noise rejection
+        if (netHeight > minProminence) {
           final potential = points[i].potentialV;
-          
+
           // Match with target analyte or identify based on peak potential
           TargetAnalyte? matched = params.analyte;
           if (params.analyte == TargetAnalyte.custom) {
@@ -59,7 +96,12 @@ class WaterAnalyzerService {
       }
     }
 
-    return detected;
+    if (detected.length <= 1) return detected;
+
+    // Sort strongest peak first and keep only the single primary peak
+    // so noisy multi-cycle hardware sweeps don't flood the UI.
+    detected.sort((a, b) => b.netHeightMicroA.compareTo(a.netHeightMicroA));
+    return [detected.first];
   }
 
   /// Match peak potential in auto/raw mode to Copper (Tembaga) only.
